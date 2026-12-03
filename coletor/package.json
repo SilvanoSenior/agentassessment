@@ -1,0 +1,14 @@
+{
+  "name": "agente-assessment-coletor",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Coletor on-premises do Agente de Assessment: lê o banco do Ronda XT só para contar e envia as contagens.",
+  "type": "module",
+  "bin": { "coletor": "coletor.mjs" },
+  "engines": { "node": ">=22" },
+  "optionalDependencies": {
+    "mssql": "11.0.1",
+    "oracledb": "6.9.0",
+    "pg": "8.16.3"
+  }
+}
