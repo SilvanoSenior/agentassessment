@@ -1,0 +1,40 @@
+AGENTE DE ASSESSMENT - COLETOR
+==============================
+
+O coletor roda no servidor do cliente, conta registros no banco do Ronda XT
+com um usuário SÓ LEITURA e envia só as contagens para o Agente de Assessment.
+Nome, CPF e documento de pessoas não saem da rede do cliente.
+
+Requisitos
+- Node.js 22 ou mais novo (https://nodejs.org).
+- Acesso de rede ao banco do Ronda XT.
+- Usuário de banco com permissão só de leitura.
+- Para enviar direto: acesso HTTPS ao endereço da ferramenta.
+
+Passo a passo
+1. Extraia esta pasta no servidor do cliente.
+2. Na tela do assessment, clique em "Gerar comando do coletor" e copie o comando.
+3. Abra um terminal nesta pasta e cole o comando.
+   - Windows: use rodar-coletor.cmd (instala os drivers na primeira vez).
+   - Linux: npm install --omit=dev ; depois node coletor.mjs ...
+4. Acompanhe na tela do assessment: ela se atualiza sozinha.
+
+Dica: para a senha do banco não ficar no histórico do terminal, defina a
+variável COLETOR_CONEXAO antes de rodar e omita --conexao.
+  Windows:  set COLETOR_CONEXAO=Server=host,1433;Database=ronda;User Id=leitor;Password=...;Encrypt=true;TrustServerCertificate=true;ApplicationIntent=ReadOnly
+  Linux:    export COLETOR_CONEXAO='postgres://leitor:senha@host:5432/ronda'
+
+Servidor sem internet
+1. Rode com --somente-local (mantenha --assessment <id>). O resultado fica em saida\pacote-....json.
+2. Leve esse arquivo para um computador com acesso à ferramenta.
+3. Na tela do assessment, use "Importar resultado do coletor" e escolha o arquivo.
+   A ferramenta confere o arquivo e registra o hash dele no log.
+Sem internet também não há npm install: instale os drivers em outra máquina
+com a mesma versão do Node e copie a pasta node_modules junto.
+
+Formatos de conexão
+  sqlserver   Server=host,1433;Database=ronda;User Id=leitor;Password=...;Encrypt=true;TrustServerCertificate=true;ApplicationIntent=ReadOnly
+  postgresql  postgres://leitor:senha@host:5432/ronda
+  oracle      leitor/senha@host:1521/servico
+
+O coletor só executa SELECT e abre a sessão em modo só leitura.

@@ -4,7 +4,7 @@ import { useFormStatus } from "react-dom";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
-  autorizar, criarAssessment, entregar, gerarTokenColetor, registrarDecisao, rodarDemonstracao, salvarManuais,
+  autorizar, criarAssessment, entregar, gerarTokenColetor, importarPacote, registrarDecisao, rodarDemonstracao, salvarManuais,
   type Resposta
 } from "@/app/(app)/assessments/actions.ts";
 
@@ -69,39 +69,77 @@ export function FormAutorizar({ id }: { id: string }) {
   );
 }
 
+function FormImportar({ id }: { id: string }) {
+  const [estado, acao] = useActionState(importarPacote, undefined as Estado);
+  return (
+    <form action={acao}>
+      <Erro e={estado} />
+      {estado?.ok && <div className="alert a-ok" role="status"><i className="fa-solid fa-circle-check" aria-hidden="true" /><div>Resultado importado.</div></div>}
+      <input type="hidden" name="id" value={id} />
+      <div className="campos">
+        <div className="campo c8"><label htmlFor="pacote">Arquivo do coletor (pacote-….json)</label>
+          <input id="pacote" name="pacote" type="file" accept=".json,application/json" required /></div>
+        <div className="c4" style={{ display: "flex", alignItems: "end", justifyContent: "flex-end" }}><Enviar icone="file-import" primario={false}>Importar resultado</Enviar></div>
+      </div>
+      <p className="ajuda">Para servidor sem internet: rode o coletor com --somente-local e traga o arquivo da pasta saida. O hash do arquivo fica no log.</p>
+    </form>
+  );
+}
+
 export function PainelColeta({ id, coletando }: { id: string; coletando: boolean }) {
   const [estado, acao] = useActionState(gerarTokenColetor, undefined as Estado);
   const router = useRouter();
-  const [copiado, setCopiado] = useState(false);
+  const [copiado, setCopiado] = useState<string | null>(null);
   useEffect(() => {
     if (!coletando && !estado?.token) return;
     const t = setInterval(() => router.refresh(), 5000);
     return () => clearInterval(t);
   }, [coletando, estado?.token, router]);
-  const comando = estado?.token
-    ? `node coletor/coletor.mjs --app ${estado.url} --assessment ${estado.id} --token ${estado.token} --banco <sqlserver|oracle|postgresql> --conexao "<string de conexão só leitura>"`
+  const args = estado?.token
+    ? `--app ${estado.url} --assessment ${estado.id} --token ${estado.token} --banco <sqlserver|oracle|postgresql> --conexao "<conexão só leitura>"`
     : "";
+  const windows = `rodar-coletor.cmd ${args}`;
+  const linux = `npm install --omit=dev && node coletor.mjs ${args}`;
+  const local = `rodar-coletor.cmd --somente-local --assessment ${estado?.id ?? id} --banco <sqlserver|oracle|postgresql> --conexao "<conexão só leitura>"`;
+  const copiar = async (o: string, t: string) => { try { await navigator.clipboard.writeText(t); setCopiado(o); } catch { setCopiado(null); } };
+  const Bloco = ({ titulo, texto, chave }: { titulo: string; texto: string; chave: string }) => (
+    <div style={{ marginTop: 12 }}>
+      <div className="lv-l" style={{ marginBottom: 4 }}>{titulo}</div>
+      <pre className="mono" style={{ background: "#fbfafc", border: "1px solid #dedce5", padding: 12, whiteSpace: "pre-wrap", overflowWrap: "anywhere", margin: 0 }}>{texto}</pre>
+      <button type="button" className="btn btn-sm" style={{ marginTop: 6 }} onClick={() => copiar(chave, texto)}>
+        <i className="fa-solid fa-copy" aria-hidden="true" />{copiado === chave ? "Copiado" : "Copiar"}
+      </button>
+    </div>
+  );
   return (
     <div>
       {estado?.erro && <div className="alert a-err" role="alert"><i className="fa-solid fa-circle-xmark" aria-hidden="true" /><div>{estado.erro}</div></div>}
-      <p>Rode o coletor no servidor do cliente. Ele usa um usuário de banco só leitura, mede as verificações automáticas e envia só as contagens. Esta tela se atualiza sozinha enquanto a coleta acontece.</p>
+      <ol style={{ paddingLeft: 18, margin: "0 0 12px" }}>
+        <li>Baixe o coletor e extraia no servidor do cliente (precisa de Node.js 22 e acesso ao banco do Ronda XT).</li>
+        <li>Gere o comando abaixo e rode na pasta extraída, com um usuário de banco só leitura.</li>
+        <li>O resultado volta sozinho para esta tela. Sem internet no servidor, use o modo local e importe o arquivo.</li>
+      </ol>
+      <div className="acoes" style={{ justifyContent: "flex-start", marginTop: 0 }}>
+        <a className="btn" href={`/api/coletor/pacote?assessment=${id}`}><i className="fa-solid fa-download" aria-hidden="true" />Baixar coletor (.zip)</a>
+        <form action={acao}>
+          <input type="hidden" name="id" value={id} />
+          <Enviar icone="terminal">{estado?.token ? "Gerar novo comando" : "Gerar comando do coletor"}</Enviar>
+        </form>
+      </div>
       {estado?.token ? (
         <div style={{ marginTop: 12 }}>
-          <div className="alert a-warn"><i className="fa-solid fa-key" aria-hidden="true" /><div>Token de uso único, válido até {new Date(estado.expira!).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}. Ele aparece só agora: copie o comando.</div></div>
-          <pre className="mono" style={{ background: "#fbfafc", border: "1px solid #dedce5", padding: 12, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{comando}</pre>
-          <button type="button" className="btn" onClick={async () => { try { await navigator.clipboard.writeText(comando); setCopiado(true); } catch { setCopiado(false); } }}>
-            <i className="fa-solid fa-copy" aria-hidden="true" />{copiado ? "Copiado" : "Copiar comando"}
-          </button>
+          <div className="alert a-warn"><i className="fa-solid fa-key" aria-hidden="true" /><div>Token de uso único, válido até {new Date(estado.expira!).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}. Ele aparece só agora: copie o comando. Troque &lt;…&gt; pelos dados do cliente.</div></div>
+          <Bloco titulo="Windows (Prompt de Comando, na pasta do coletor)" texto={windows} chave="win" />
+          <Bloco titulo="Linux" texto={linux} chave="linux" />
+          <Bloco titulo="Servidor sem internet (gera o arquivo para importar)" texto={local} chave="local" />
         </div>
       ) : null}
+      <div className="panel-h" style={{ marginTop: 20 }}><h2 style={{ fontSize: 16 }}>Importar resultado do coletor</h2></div>
+      <FormImportar id={id} />
       <div className="acoes">
         <form action={rodarDemonstracao} className="esq">
           <input type="hidden" name="id" value={id} />
           <Enviar icone="flask" primario={false}>Rodar em modo demonstração</Enviar>
-        </form>
-        <form action={acao}>
-          <input type="hidden" name="id" value={id} />
-          <Enviar icone="terminal">{estado?.token ? "Gerar novo token" : "Gerar comando do coletor"}</Enviar>
         </form>
       </div>
       <p className="ajuda">O modo demonstração usa os números da base de teste do SPRD112 e fica marcado no registro como demonstração.</p>

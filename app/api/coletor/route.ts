@@ -3,8 +3,8 @@ import { z } from "zod";
 import { supabaseAdmin } from "@/lib/supabase/server.ts";
 import { tokenConfere } from "@/lib/seguranca.ts";
 import { registrarEvento } from "@/lib/eventos.ts";
-import { concluirEtapa, gravarResultados, iniciarEtapa, recalcular } from "@/lib/servico.ts";
-import { CATALOGO } from "@/lib/catalog.ts";
+import { concluirEtapa, iniciarEtapa } from "@/lib/servico.ts";
+import { COLETAVEIS, ResultadoColetor, finalizarColeta } from "@/lib/coleta.ts";
 
 // API usada pelo coletor on-premises. Autentica pelo token de uso único gerado na tela.
 // Só aceita resultados das verificações cuja origem no catálogo é "coletor".
@@ -23,17 +23,10 @@ const Corpo = z.discriminatedUnion("acao", [
   z.object({
     acao: z.literal("resultados"), assessment_id: z.string().uuid(), etapa_id: z.number().int(),
     pacote_hash: z.string().regex(/^[0-9a-f]{64}$/),
-    resultados: z.array(z.object({
-      verificacao_id: z.string().regex(/^[A-Z]\d{2}$/),
-      contagem: z.number().int().min(0).max(100_000_000).nullable(),
-      duracao_ms: z.number().int().min(0).optional(),
-      erro: z.string().max(300).optional()
-    })).max(200)
+    resultados: z.array(ResultadoColetor).max(200)
   }),
   z.object({ acao: z.literal("erro"), assessment_id: z.string().uuid(), etapa_id: z.number().int().optional(), mensagem: z.string().max(500) })
 ]);
-
-const COLETAVEIS = new Set(CATALOGO.filter((v) => v.origem === "coletor").map((v) => v.id));
 
 export async function POST(req: NextRequest) {
   const token = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
@@ -67,19 +60,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true });
   }
 
-  const validos = corpo.resultados.filter((r) => COLETAVEIS.has(r.verificacao_id));
-  await gravarResultados(a.id, ator, "coletor", validos.map((r) => ({
-    verificacao_id: r.verificacao_id, contagem: r.contagem, detalhe: { duracao_ms: r.duracao_ms ?? null, erro: r.erro ?? null }
-  })));
-  const durColeta = await concluirEtapa(corpo.etapa_id, "concluida", { recebidos: validos.length, ignorados: corpo.resultados.length - validos.length });
-  const etapaRegras = await iniciarEtapa(a.id, "regras");
-  const av = await recalcular(a.id, { tipo: "sistema" });
-  const durRegras = await concluirEtapa(etapaRegras, "concluida");
-  await sb.from("assessments").update({
-    status: "concluido", concluido_em: new Date().toISOString(), pacote_hash: corpo.pacote_hash, coletor_token_hash: null
-  }).eq("id", a.id);
-  await registrarEvento(a.id, { tipo: "sistema" }, "coleta_concluida", {
-    pacote_hash: corpo.pacote_hash, duracao_coleta_ms: durColeta, duracao_regras_ms: durRegras, veredito_parcial: av.veredito
+  const av = await finalizarColeta({
+    assessmentId: a.id, etapaId: corpo.etapa_id, resultados: corpo.resultados, pacoteHash: corpo.pacote_hash, ator
   });
   return NextResponse.json({ ok: true, veredito: av.veredito, pendentes_manuais: av.contagens.pendentes });
 }

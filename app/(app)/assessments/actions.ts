@@ -2,29 +2,27 @@
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { supabaseAdmin, usuarioAtual } from "@/lib/supabase/server.ts";
+import { supabaseAdmin } from "@/lib/supabase/server.ts";
+import { usuarioOuErro } from "@/lib/acesso.ts";
+import { registrarAtividade } from "@/lib/atividades.ts";
+import { PacoteColetor, finalizarColeta } from "@/lib/coleta.ts";
 import { registrarEvento } from "@/lib/eventos.ts";
 import { concluirEtapa, gravarResultados, iniciarEtapa, recalcular } from "@/lib/servico.ts";
 import { CATALOGO, CATALOGO_VERSAO } from "@/lib/catalog.ts";
-import { hashToken, novoToken } from "@/lib/seguranca.ts";
-import { emailPermitido, env } from "@/lib/env.ts";
+import { hashConteudo, hashToken, novoToken } from "@/lib/seguranca.ts";
+import { env } from "@/lib/env.ts";
 import { headers } from "next/headers";
 
 async function consultor() {
-  const u = await usuarioAtual();
-  if (!u?.email || !emailPermitido(u.email)) throw new Error("Sessão expirada. Entre novamente.");
-  return { id: u.id, email: u.email.toLowerCase() };
+  const u = await usuarioOuErro();
+  return { id: u.id, email: u.email, papel: u.papel };
 }
 
 async function acessar(id: string) {
   const c = await consultor();
-  const sb = supabaseAdmin();
-  const [{ data: a }, { data: p }] = await Promise.all([
-    sb.from("assessments").select("id, criado_por, status, veredito, cliente_nome").eq("id", id).single(),
-    sb.from("perfis").select("papel").eq("id", c.id).single()
-  ]);
+  const { data: a } = await supabaseAdmin().from("assessments").select("id, criado_por, status, veredito, cliente_nome").eq("id", id).single();
   if (!a) throw new Error("Assessment não encontrado.");
-  if (a.criado_por !== c.id && p?.papel !== "admin") throw new Error("Você não tem acesso a este assessment.");
+  if (a.criado_por !== c.id && c.papel !== "admin") throw new Error("Você não tem acesso a este assessment.");
   return { c, a, ator: { tipo: "consultor" as const, email: c.email } };
 }
 
@@ -34,7 +32,7 @@ async function urlBase() {
   return `${h.get("x-forwarded-proto") ?? "https"}://${h.get("host")}`;
 }
 
-export type Resposta = { erro?: string; ok?: boolean; total?: number; token?: string; expira?: string; url?: string; id?: string; link?: string } | undefined;
+export type Resposta = { erro?: string; ok?: boolean; total?: number; token?: string; expira?: string; url?: string; id?: string; link?: string; veredito?: string } | undefined;
 
 const texto = (max: number) => z.string().trim().max(max);
 
@@ -199,4 +197,38 @@ export async function entregar(_: Resposta, form: FormData): Promise<Resposta> {
   await registrarEvento(id, ator, "relatorio_entregue", { veredito: a.veredito });
   revalidatePath(`/assessments/${id}`);
   return { link: `${await urlBase()}/aceite/${token}` };
+}
+
+// Importa o pacote gerado pelo coletor em modo --somente-local (servidor do cliente sem internet).
+export async function importarPacote(_: Resposta, form: FormData): Promise<Resposta> {
+  const id = z.string().uuid().parse(form.get("id"));
+  const { a, c, ator } = await acessar(id);
+  if (!["autorizado", "coletando"].includes(a.status)) return { erro: "A importação só é possível depois da autorização e antes da conclusão da coleta." };
+  const arquivo = form.get("pacote");
+  if (!(arquivo instanceof File) || arquivo.size === 0) return { erro: "Escolha o arquivo pacote-….json gerado pelo coletor." };
+  if (arquivo.size > 512 * 1024) return { erro: "Arquivo grande demais para um pacote do coletor (máximo 512 KB)." };
+  const texto = await arquivo.text();
+  let bruto: unknown;
+  try { bruto = JSON.parse(texto); } catch { return { erro: "O arquivo não é um JSON válido." }; }
+  const p = PacoteColetor.safeParse(bruto);
+  if (!p.success) return { erro: "O arquivo não tem o formato do pacote do coletor." };
+  if (p.data.assessment_id && p.data.assessment_id !== a.id) return { erro: "Este pacote foi gerado para outro assessment." };
+  const hash = hashConteudo(texto);
+  const sb = supabaseAdmin();
+  const { data: repetido } = await sb.from("assessments").select("codigo").eq("pacote_hash", hash).maybeSingle();
+  if (repetido) return { erro: `Este mesmo pacote já foi importado no assessment #${repetido.codigo}.` };
+
+  const { data: atual } = await sb.from("assessments").select("ambiente").eq("id", id).single();
+  await sb.from("assessments").update({
+    status: "coletando", iniciado_em: p.data.gerado_em,
+    ambiente: { ...(atual?.ambiente ?? {}), ...p.data.ambiente, modo: "importado" }
+  }).eq("id", id);
+  await registrarEvento(id, ator, "pacote_importado", {
+    arquivo: arquivo.name.slice(0, 200), pacote_hash: hash, gerado_em: p.data.gerado_em, coletor: p.data.coletor, ambiente: p.data.ambiente
+  });
+  const etapa = await iniciarEtapa(id, "coleta", { modo: "importado", gerado_em: p.data.gerado_em });
+  const av = await finalizarColeta({ assessmentId: id, etapaId: etapa, resultados: p.data.resultados, pacoteHash: hash, ator, extra: { modo: "importado" } });
+  await registrarAtividade("pacote_importado", c.email, { pacote_hash: hash, coletor: p.data.coletor }, id);
+  revalidatePath(`/assessments/${id}`);
+  return { ok: true, veredito: av.veredito };
 }

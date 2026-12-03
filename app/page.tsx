@@ -3,7 +3,7 @@ import { Icon, SeniorGlyph, Stat } from "@/components/sds.tsx";
 import { CATALOGO, CATALOGO_VERSAO, NIVEIS, type Nivel } from "@/lib/catalog.ts";
 
 const PASSOS = [
-  ["Entrar", "Com o seu e-mail corporativo. O login identifica quem rodou."],
+  ["Entrar", "Com o e-mail e a senha que você criou pelo link de acesso enviado pelo administrador. O login identifica quem rodou."],
   ["Cliente e ambiente", "Empresa, tenant, servidor, banco e versões do XT e do integrador."],
   ["Autorização do cliente", "O responsável do cliente autoriza a coleta e fica registrado."],
   ["Coleta na rede do cliente", "O coletor roda no servidor do cliente, com usuário de banco só leitura, e envia só contagens."],
